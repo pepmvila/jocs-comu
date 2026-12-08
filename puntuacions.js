@@ -32,7 +32,7 @@
 
   const CONFIG = {
     // URL de l'aplicació web de l'Apps Script (Implementa > Gestiona les implementacions).
-    url: 'ENGANXA_AQUI_LURL_DE_LAPPS_SCRIPT'
+    url: 'https://script.google.com/macros/s/AKfycbxvth19fHx7k9B7E8Ip_74pmJ-ItBK9IZ97WakcHunVrKHni1_T-8ul0l33TBINyMY/exec'
   };
 
   const BASE = document.currentScript && document.currentScript.src
