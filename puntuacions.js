@@ -442,7 +442,10 @@
 
   // Puntuació de cada categoria entre 0 i 100: si un rècord passa de 100, només en compten 100.
   function resumTrofeus() {
-    const llista = opts.categories.map(c => ({nom: c.nom || c.id, punts: Math.min(100, Math.max(0, Math.round(Number(records[c.id]) || 0)))}));
+    const llista = opts.categories.map(c => {
+      const brut = Math.max(0, Math.round(Number(records[c.id]) || 0));
+      return {nom: c.nom || c.id, punts: Math.min(100, brut), extra: Math.max(0, brut - 100)};
+    });
     const mitjana = llista.reduce((s, c) => s + c.punts, 0) / llista.length;
     return {llista, mitjana, aconseguits: llista.filter(c => c.punts >= 100).length};
   }
@@ -455,6 +458,7 @@
       el('span', {class: 'pt-icona', 'aria-hidden': 'true', text: c.punts >= 100 ? '🏆' : '🌱'}),
       el('span', {text: c.nom}),
       el('b', {text: c.punts + ' / 100'}),
+      c.extra ? el('small', {text: '🔥 +' + c.extra + ' punts extra (no compten per a la mitjana)', style: 'color:#986014'}) : null,
       el('div', {class: 'pt-progres'}, el('span', {style: 'width:' + c.punts + '%'})))));
   }
 
@@ -485,12 +489,15 @@
       if (i % 2) { g.fillStyle = '#f5f8fd'; g.fillRect(20, y - 8, W - 40, FILA); }
       g.font = font(26); g.fillStyle = '#142039'; g.fillText(c.punts >= 100 ? '🏆' : '🌱', 36, y + 30);
       g.font = font(17, 600); g.fillText(retalla(c.nom, 400), 80, y + 28);
-      g.fillStyle = '#e9effb'; g.fillRect(500, y + 14, 250, 14);
-      g.fillStyle = c.punts >= 100 ? '#1f9d63' : '#2055cb'; g.fillRect(500, y + 14, 2.5 * c.punts, 14);
-      g.fillStyle = '#142039'; g.font = font(17, 700); g.textAlign = 'right'; g.fillText(c.punts + ' / 100', W - 36, y + 28); g.textAlign = 'left';
+      g.fillStyle = '#e9effb'; g.fillRect(460, y + 14, 200, 14);
+      g.fillStyle = c.punts >= 100 ? '#1f9d63' : '#2055cb'; g.fillRect(460, y + 14, 2 * c.punts, 14);
+      g.textAlign = 'right';
+      g.fillStyle = '#142039'; g.font = font(17, 700); g.fillText(c.punts + ' / 100', c.extra ? W - 130 : W - 36, y + 28);
+      if (c.extra) { g.fillStyle = '#986014'; g.font = font(15, 700); g.fillText('🔥 +' + c.extra, W - 36, y + 28); }
+      g.textAlign = 'left';
     });
     g.fillStyle = '#52617a'; g.font = font(13);
-    g.fillText('Cada categoria compta entre 0 i 100 punts. La mitjana és la suma dividida pel nombre de categories.', 36, H - 28);
+    g.fillText('Cada categoria compta entre 0 i 100 punts per a la mitjana. 🔥 = punts extra, que no compten per a la mitjana.', 36, H - 28);
     const nom = ('trofeus-' + opts.joc + '-' + (jugador.nom || 'alumne')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '-') + '.png';
     canvas.toBlob(blob => {
       if (!blob) return;
