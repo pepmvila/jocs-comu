@@ -19,7 +19,8 @@
  *       ],
  *       lloc: '#jugador',                    // on es posa el botó del jugador (opcional)
  *       alEntrar(jugador) { ... },           // quan entra un alumne o un convidat
- *       alCanviarRecords(records) { ... }    // quan arriben rècords nous del full (opcional)
+ *       alCanviarRecords(records) { ... },   // quan arriben rècords nous del full (opcional)
+ *       trofeus: true                        // mostra els trofeus al perfil (opcional)
  *     });
  *
  *     const partida = Puntuacions.novaPartida();         // en començar una partida
@@ -270,6 +271,12 @@
   .pt-opcio[aria-pressed="true"]{border-color:#2055cb!important;background:#e7efff!important;box-shadow:inset 0 0 0 2px #2055cb}
   .pt-opcio.pt-bloquejat .pt-av{filter:grayscale(1) brightness(.35)}
   .pt-opcio.pt-bloquejat{background:#e8ebf0!important}
+  .pt-trofeus{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:8px 0 12px}
+  .pt-trofeu{border:1px solid #dbe2ec;border-radius:14px;padding:10px 12px;display:grid;gap:3px;font-size:14px}
+  .pt-trofeu.pt-fet{border-color:#9be3c1;background:#effbf5}
+  .pt-trofeu .pt-icona{font-size:26px;line-height:1.1}
+  .pt-trofeu b{color:#2055cb}
+  .pt-mitjana{margin:2px 0 0;font-size:17px;font-weight:700;color:#142039}
   .pt-progres{height:10px;background:#e9effb;border-radius:6px;overflow:hidden}
   .pt-progres span{display:block;height:100%;background:#2055cb}
   button.pt-xip{display:inline-flex;align-items:center;gap:9px;border:1px solid #7586a1;background:#203350;color:white;border-radius:30px;padding:4px 12px 4px 4px;max-width:100%;min-height:44px}
@@ -323,10 +330,18 @@
     refs.progres = el('div');
     refs.graella = el('div', {class: 'pt-graella'});
     refs.coleccio = el('section', {}, el('h3', {text: 'Els teus avatars en aquest joc', style: 'margin:6px 0'}), refs.progres, refs.graella);
+    refs.mitjana = el('p', {class: 'pt-mitjana'});
+    refs.llistaTrofeus = el('div', {class: 'pt-trofeus'});
+    refs.trofeus = el('section', {hidden: true},
+      el('h3', {text: 'Els teus trofeus', style: 'margin:6px 0 0'}), refs.mitjana,
+      el('p', {class: 'pt-nota', text: 'Cada categoria compta entre 0 i 100 punts. Amb 100 punts aconsegueixes el trofeu 🏆.'}),
+      refs.llistaTrofeus,
+      el('div', {class: 'pt-botons'}, el('button', {type: 'button', class: 'pt-primari', text: 'Descarrega captura dels trofeus', onclick: () => descarregaTrofeus()})),
+      el('div', {style: 'height:14px'}));
     refs.perfil = el('dialog', {class: 'pt-dialog pt-perfil', 'aria-label': 'Perfil del jugador'},
       el('div', {class: 'pt-cap'}, refs.perfilAv, el('div', {}, refs.perfilNom, refs.perfilSub),
         el('button', {type: 'button', class: 'pt-tanca', text: 'Tanca', onclick: () => refs.perfil.close()})),
-      el('div', {class: 'pt-cos'}, refs.estatText, el('div', {class: 'pt-botons'}, refs.reintenta, refs.canvia), refs.coleccio)
+      el('div', {class: 'pt-cos'}, refs.estatText, el('div', {class: 'pt-botons'}, refs.reintenta, refs.canvia), refs.trofeus, refs.coleccio)
     );
 
     refs.xipAv = el('span', {class: 'pt-av', 'aria-hidden': 'true'});
@@ -392,6 +407,8 @@
     refs.perfilNom.textContent = jugador.convidat ? jugador.nom : jugador.nom + ' ' + jugador.cognoms;
     refs.perfilSub.textContent = jugador.convidat ? 'Convidat · ' + HISTORICS[jugador.avatar - 25][1] : jugador.correu;
     pintaEstat();
+    refs.trofeus.hidden = !opts.trofeus;
+    if (opts.trofeus) pintaTrofeus();
     refs.coleccio.hidden = jugador.convidat;
     if (jugador.convidat) return;
 
@@ -419,6 +436,76 @@
         return opcio(i, info.name, bloquejat ? llindar + ' punts' : (info.historic ? 'Històric' : info.description), bloquejat);
       })
     );
+  }
+
+  /* ---------------- Trofeus ---------------- */
+
+  // Puntuació de cada categoria entre 0 i 100: si un rècord passa de 100, només en compten 100.
+  function resumTrofeus() {
+    const llista = opts.categories.map(c => {
+      const brut = Math.max(0, Math.round(Number(records[c.id]) || 0));
+      return {nom: c.nom || c.id, punts: Math.min(100, brut), extra: Math.max(0, brut - 100)};
+    });
+    const mitjana = llista.reduce((s, c) => s + c.punts, 0) / llista.length;
+    return {llista, mitjana, aconseguits: llista.filter(c => c.punts >= 100).length};
+  }
+  const decimal = n => n.toFixed(1).replace('.', ',').replace(/,0$/, '');
+
+  function pintaTrofeus() {
+    const {llista, mitjana, aconseguits} = resumTrofeus();
+    refs.mitjana.textContent = 'Puntuació mitjana: ' + decimal(mitjana) + ' / 100 · ' + aconseguits + ' de ' + llista.length + ' trofeus';
+    refs.llistaTrofeus.replaceChildren(...llista.map(c => el('div', {class: 'pt-trofeu' + (c.punts >= 100 ? ' pt-fet' : '')},
+      el('span', {class: 'pt-icona', 'aria-hidden': 'true', text: c.punts >= 100 ? '🏆' : '🌱'}),
+      el('span', {text: c.nom}),
+      el('b', {text: c.punts + ' / 100'}),
+      c.extra ? el('small', {text: '🔥 +' + c.extra + ' punts extra (no compten per a la mitjana)', style: 'color:#986014'}) : null,
+      el('div', {class: 'pt-progres'}, el('span', {style: 'width:' + c.punts + '%'})))));
+  }
+
+  // Dibuixa el resum en una imatge PNG i la descarrega.
+  function descarregaTrofeus() {
+    const {llista, mitjana, aconseguits} = resumTrofeus();
+    const W = 900, CAP = 210, FILA = 58, H = CAP + llista.length * FILA + 70, escala = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = W * escala; canvas.height = H * escala;
+    const g = canvas.getContext('2d');
+    g.scale(escala, escala);
+    const font = (mida, gruix = 400) => gruix + ' ' + mida + 'px system-ui,-apple-system,"Segoe UI",sans-serif';
+    const retalla = (text, ample) => { let t = text; while (t.length > 1 && g.measureText(t).width > ample) t = t.slice(0, -2) + '…'; return t; };
+    g.fillStyle = 'white'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#101d35'; g.fillRect(0, 0, W, CAP - 30);
+    g.fillStyle = '#65e3e0'; g.font = font(14, 700); g.fillText('LABORATORI DE MATEMÀTIQUES · TROFEUS', 36, 42);
+    g.fillStyle = 'white'; g.font = font(30, 800); g.fillText(retalla(opts.nomJoc || opts.joc, W - 72), 36, 82);
+    const qui = jugador.convidat ? jugador.nom + ' (convidat)' : (jugador.nom + ' ' + jugador.cognoms).trim();
+    g.font = font(19, 600); g.fillText(retalla(qui, W - 300), 36, 116);
+    g.fillStyle = '#c5d4ed'; g.font = font(15);
+    g.fillText(retalla((jugador.correu ? jugador.correu + ' · ' : '') + new Date().toLocaleString('ca-ES', {dateStyle: 'long', timeStyle: 'short'}), W - 300), 36, 142);
+    g.textAlign = 'right';
+    g.fillStyle = '#65e3e0'; g.font = font(44, 800); g.fillText(decimal(mitjana), W - 36, 100);
+    g.fillStyle = 'white'; g.font = font(15, 600); g.fillText('mitjana sobre 100 · ' + aconseguits + '/' + llista.length + ' trofeus', W - 36, 130);
+    g.textAlign = 'left';
+    llista.forEach((c, i) => {
+      const y = CAP + i * FILA;
+      if (i % 2) { g.fillStyle = '#f5f8fd'; g.fillRect(20, y - 8, W - 40, FILA); }
+      g.font = font(26); g.fillStyle = '#142039'; g.fillText(c.punts >= 100 ? '🏆' : '🌱', 36, y + 30);
+      g.font = font(17, 600); g.fillText(retalla(c.nom, 400), 80, y + 28);
+      g.fillStyle = '#e9effb'; g.fillRect(460, y + 14, 200, 14);
+      g.fillStyle = c.punts >= 100 ? '#1f9d63' : '#2055cb'; g.fillRect(460, y + 14, 2 * c.punts, 14);
+      g.textAlign = 'right';
+      g.fillStyle = '#142039'; g.font = font(17, 700); g.fillText(c.punts + ' / 100', c.extra ? W - 130 : W - 36, y + 28);
+      if (c.extra) { g.fillStyle = '#986014'; g.font = font(15, 700); g.fillText('🔥 +' + c.extra, W - 36, y + 28); }
+      g.textAlign = 'left';
+    });
+    g.fillStyle = '#52617a'; g.font = font(13);
+    g.fillText('Cada categoria compta entre 0 i 100 punts per a la mitjana. 🔥 = punts extra, que no compten per a la mitjana.', 36, H - 28);
+    const nom = ('trofeus-' + opts.joc + '-' + (jugador.nom || 'alumne')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '-') + '.png';
+    canvas.toBlob(blob => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = el('a', {href: url, download: nom});
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }, 'image/png');
   }
 
   function obrePerfil() {
