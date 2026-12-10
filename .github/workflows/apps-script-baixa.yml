@@ -1,0 +1,36 @@
+# Baixa el codi actual de l'Apps Script de les puntuacions i el desa a la carpeta apps-script/.
+# S'executa a mà: pestanya Actions → «Apps Script · baixa el codi» → Run workflow.
+name: Apps Script · baixa el codi
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  baixa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Instal·la clasp
+        run: npm install -g @google/clasp@2.4.2
+      - name: Credencials
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ vars.SCRIPT_ID }}
+        run: |
+          test -n "$CLASPRC_JSON" || { echo "Falta el secret CLASPRC_JSON"; exit 1; }
+          test -n "$SCRIPT_ID" || { echo "Falta la variable SCRIPT_ID"; exit 1; }
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '{"scriptId":"%s","rootDir":"."}' "$SCRIPT_ID" > apps-script/.clasp.json
+      - name: Baixa el codi
+        working-directory: apps-script
+        run: clasp pull
+      - name: Desa'l al repositori
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add apps-script
+          git diff --cached --quiet && echo "Sense canvis" || git commit -m "Apps Script: codi baixat de Google"
+          git push
