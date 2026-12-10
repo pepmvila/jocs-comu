@@ -26,6 +26,11 @@
  *     const partida = Puntuacions.novaPartida();         // en començar una partida
  *     Puntuacions.desa('sumes', punts, partida);         // cada vegada que canvien els punts
  *     Puntuacions.record('sumes');                       // millor puntuació de la categoria
+ *
+ *   Nivells, vides i escuts comuns (opcional):
+ *     const nivell = await Puntuacions.triaNivell({categoria: 'sumes'});
+ *     const p = Puntuacions.partida({categoria: 'sumes', nivell, hud: '#hud'});
+ *     p.encert(10); p.error(); p.afegeixEscuts(1); p.afegeixVida(); p.acaba();
  *   </script>
  */
 (function () {
@@ -44,6 +49,12 @@
   /* ---------------- Avatars ---------------- */
 
   const N_AVATARS = 41;
+  // Compte de prova del docent: entra sense passar pel full, amb 999 punts a totes les categories,
+  // i no envia res al full de puntuacions.
+  const CORREU_PROVA = 'prova@institutmestres.com';
+  const PUNTS_PROVA = 999;
+  const esProva = () => !!(jugador && jugador.prova);
+  const senseFull = () => !jugador || jugador.convidat || jugador.prova;
   const AVATAR_NAMES = ['Explorador', 'Fada estel·lar', 'Guineu', 'Calculadora riallera', 'Núvol d’un ull', 'Pilot robot', 'Elfa del bosc', 'Labrador', 'Vamba viva', 'Medusa astronauta', 'Cavaller', 'Sirena', 'Mussol', 'Cactus caminant', 'Drac galàctic', 'Ninja', 'Geneta de drac', 'Capibara', 'Torrada científica', 'Bolet alienígena', 'Heroi còsmic', 'Reina lunar', 'Axolot', 'Bròcoli disco', 'Cristall d’ulls'];
   const STYLES = ['Aventura', 'Fantasia', 'Animals', 'Objectes vius', 'Surrealisme'];
   const HISTORICS = [
@@ -140,7 +151,7 @@
   }
 
   function persisteixCua() {
-    if (!jugador || jugador.convidat) return true;
+    if (senseFull()) return true;
     return guarda(clauCua(), Object.keys(cua).length ? JSON.stringify(cua) : null);
   }
 
@@ -151,12 +162,12 @@
 
   async function envia() {
     clearTimeout(temporitzador);
-    if (enviant || !jugador || jugador.convidat) return;
+    if (enviant || senseFull()) return;
     const ids = Object.keys(cua);
     if (!ids.length) { pintaEstat(); return; }
     enviant = true;
     pintaEstat();
-    const lot = ids.slice(0, 50).map(id => ({id, categoria: cua[id].categoria, punts: cua[id].punts}));
+    const lot = ids.slice(0, 50).map(id => ({id, categoria: cua[id].categoria, punts: cua[id].punts, nivell: cua[id].nivell || ''}));
     const qui = jugador;
     let repeteix = false;
     try {
@@ -178,15 +189,32 @@
 
   // Si l'alumne tanca la pestanya amb punts pendents, s'intenta un últim enviament.
   function enviaEnSortir() {
-    if (!jugador || jugador.convidat || !configurat() || !Object.keys(cua).length || !navigator.sendBeacon) return;
-    const partides = Object.entries(cua).slice(0, 50).map(([id, p]) => ({id, categoria: p.categoria, punts: p.punts}));
+    if (senseFull() || !configurat() || !Object.keys(cua).length || !navigator.sendBeacon) return;
+    const partides = Object.entries(cua).slice(0, 50).map(([id, p]) => ({id, categoria: p.categoria, punts: p.punts, nivell: p.nivell || ''}));
     navigator.sendBeacon(CONFIG.url, new URLSearchParams({payload: JSON.stringify({accio: 'desa', correu: jugador.correu, joc: opts.joc, partides})}));
   }
 
   /* ---------------- Entrada ---------------- */
 
+  function entraProva(correu) {
+    const desat = Number(llegeix('puntuacions:prova-avatar:' + opts.joc));
+    jugador = {correu, nom: 'Prova', cognoms: 'Docent', convidat: false, prova: true, avatar: Number.isInteger(desat) && llegeix('puntuacions:prova-avatar:' + opts.joc) !== null ? desat : null};
+    categories = opts.categories.map(c => ({id: c.id, nom: c.nom}));
+    records = {};
+    categories.forEach(c => { records[c.id] = PUNTS_PROVA; });
+    cua = {};
+    darrerError = '';
+    guarda('puntuacions:correu', correu);
+    refs.login.close();
+    refs.error.textContent = '';
+    pintaXip();
+    if (opts.alEntrar) opts.alEntrar(api.jugador());
+    if (opts.alCanviarRecords) opts.alCanviarRecords({...records});
+  }
+
   async function entra(correu) {
     if (entrant) return;
+    if (correu === CORREU_PROVA) return entraProva(correu);
     entrant = true;
     const ui = refs;
     ui.entra.disabled = ui.convidat.disabled = true;
@@ -385,6 +413,7 @@
   function textEstat() {
     if (!jugador) return ['', ''];
     if (jugador.convidat) return ['convidat', 'Mode convidat: els punts no es desen.'];
+    if (jugador.prova) return ['convidat', 'Compte de prova: 999 punts a totes les categories. No es desa res al full.'];
     const pendents = Object.keys(cua).length;
     if (enviant) return ['desant', 'Desant les puntuacions…'];
     if (pendents && darrerError) return ['error', darrerError + ' Hi ha ' + pendents + ' partida' + (pendents > 1 ? 's' : '') + ' pendent' + (pendents > 1 ? 's' : '') + ' de desar; es tornarà a provar automàticament.'];
@@ -398,7 +427,7 @@
     refs.xip.title = text + ' Toca per obrir el perfil.';
     refs.xip.setAttribute('aria-label', (jugador ? jugador.nom : '') + '. ' + text + ' Obre el perfil.');
     refs.estatText.textContent = text;
-    refs.reintenta.hidden = !jugador || jugador.convidat || !Object.keys(cua).length;
+    refs.reintenta.hidden = senseFull() || !Object.keys(cua).length;
   }
 
   function pintaPerfil() {
@@ -517,6 +546,14 @@
 
   async function triaAvatar(id) {
     if (desantAvatar || jugador.convidat) return;
+    if (jugador.prova) {
+      jugador.avatar = id;
+      guarda('puntuacions:prova-avatar:' + opts.joc, String(id));
+      pintaXip();
+      pintaPerfil();
+      refs.estatText.textContent = 'Avatar canviat (compte de prova: només en aquest navegador).';
+      return;
+    }
     desantAvatar = true;
     pintaPerfil();
     refs.estatText.textContent = 'Desant l’avatar…';
@@ -552,6 +589,229 @@
     obreEntrada();
   }
 
+
+  /* ---------------- Nivells, vides, escuts i celebracions (comú a tots els jocs) ----------------
+   *
+   *   const nivell = await Puntuacions.triaNivell({categoria: 'sumes'});   // 'facil' | 'mitja' | 'dificil'
+   *   const p = Puntuacions.partida({categoria: 'sumes', nivell, hud: '#hud', alCanviar: estat => …});
+   *   p.encert(10)   → {guanyats, punts, maxim, acabada}
+   *   p.error()      → {escut, vides, acabada}
+   *   p.afegeixEscuts(1); p.afegeixVida();
+   *   p.acaba();     // desa i envia
+   *
+   * Fàcil: màxim 90. Mitjà: màxim 100, amb llorers; per continuar cal passar a Difícil.
+   * Difícil: sense màxim, amb foc a partir de 100. Per a la mitjana i els avatars compta com a 100.
+   */
+  const NIVELLS = {
+    facil: {nom: 'Fàcil', max: 90, desc: 'Exercicis més senzills. Pots arribar fins a 90 punts.', icona: '🌱'},
+    mitja: {nom: 'Mitjà', max: 100, desc: 'Arriba a 100 punts i guanya els llorers. Per continuar, passaràs a Difícil.', icona: '🌿'},
+    dificil: {nom: 'Difícil', max: Infinity, desc: 'Sense límit: a partir de 100, foc! Per a la mitjana compta com a 100.', icona: '🔥'}
+  };
+  const MAX_VIDES = 3, MAX_ESCUTS = 2;
+
+  const CSS_NIVELLS = `
+  .pt-nivells{width:min(620px,calc(100% - 24px))}
+  .pt-nivells .pt-opcions{display:grid;gap:10px}
+  .pt-nivells button.pt-nivell{display:grid!important;grid-template-columns:44px 1fr;gap:2px 12px;align-items:center;text-align:left;padding:12px 14px!important;border-radius:14px!important}
+  .pt-nivell .pt-ic{grid-row:1/3;font-size:30px;text-align:center}
+  .pt-nivell strong{font-size:18px}.pt-nivell span.pt-d{font-size:13px;color:#52617a}
+  .pt-nivell[aria-pressed="true"]{border-color:#2055cb!important;background:#e7efff!important;box-shadow:inset 0 0 0 2px #2055cb}
+  .pt-nivell.pt-dificil:hover{background:#fff1e6!important}
+  .pt-hud{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;background:#203350;border:1px solid #3b5274;color:white;border-radius:16px;padding:10px 16px;margin:0 0 16px;font-family:system-ui,sans-serif}
+  .pt-hud .pt-niv{font-weight:800;border-radius:999px;padding:4px 12px;font-size:14px;background:#dcfaf8;color:#10203b}
+  .pt-hud .pt-niv.mitja{background:#e9ddff}.pt-hud .pt-niv.dificil{background:linear-gradient(90deg,#ffb347,#ff5f3a);color:white}
+  .pt-hud .pt-cors{font-size:24px;letter-spacing:3px;color:#ff8b98;white-space:nowrap}.pt-hud .pt-cors .pt-buit{color:#7f91ad}
+  .pt-hud .pt-escuts{font-size:20px;white-space:nowrap}
+  .pt-hud .pt-pts{margin-left:auto;display:flex;align-items:center;gap:10px;min-width:min(320px,100%);flex:1}
+  .pt-hud .pt-num{font-size:26px;font-weight:850;min-width:3ch;text-align:right}
+  .pt-hud .pt-barra{flex:1;height:10px;background:#344969;border-radius:6px;overflow:hidden;position:relative}
+  .pt-hud .pt-barra span{display:block;height:100%;width:0;background:#65e3e0;transition:width .3s}
+  .pt-hud.pt-foc .pt-barra span{background:linear-gradient(90deg,#ffd36e,#ff5f3a,#ff2d55);animation:pt-flama 1.2s ease-in-out infinite alternate}
+  .pt-hud .pt-sostre{font-size:12px;color:#c5d4ed;white-space:nowrap}
+  .pt-hud.pt-foc{box-shadow:0 0 0 2px #ff7a3c,0 0 24px #ff5f3a66}
+  @keyframes pt-flama{to{filter:brightness(1.35) saturate(1.3)}}
+  .pt-cel{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:#081224cc;animation:pt-apareix .3s ease-out}
+  .pt-cel canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .pt-cel .pt-cel-caixa{position:relative;z-index:1;background:#101d35;color:white;border:2px solid #65e3e0;border-radius:24px;padding:26px 30px;text-align:center;max-width:min(520px,calc(100% - 32px));box-shadow:0 20px 80px #000a}
+  .pt-cel.mitja .pt-cel-caixa{border-color:#e4b64e;background:radial-gradient(circle at 50% 0,#3a3416,#101d35 70%)}
+  .pt-cel.dificil .pt-cel-caixa{border-color:#ff7a3c;background:radial-gradient(circle at 50% 100%,#5a1d0c,#101d35 70%)}
+  .pt-cel h2{margin:8px 0 6px;font-size:28px}.pt-cel p{margin:0 0 16px;color:#d9e4f5;line-height:1.55}
+  .pt-cel .pt-cel-num{font-size:64px;font-weight:900;line-height:1;letter-spacing:-2px}
+  .pt-cel.mitja .pt-cel-num{color:#ffd36e}.pt-cel.dificil .pt-cel-num{color:#ffb347;text-shadow:0 0 18px #ff5f3a}
+  .pt-cel svg.pt-llorer{width:220px;height:auto;display:block;margin:0 auto -150px;opacity:.95}
+  .pt-cel.mitja .pt-cel-num{position:relative;padding:44px 0 30px}
+  .pt-cel button{font:inherit;font-weight:800;border:0;border-radius:12px;padding:12px 22px;background:#65e3e0;color:#10203b;cursor:pointer}
+  .pt-cel.dificil button{background:linear-gradient(90deg,#ffd36e,#ff7a3c);color:#2a0d00}
+  @keyframes pt-apareix{from{opacity:0}}
+  @media (prefers-reduced-motion:reduce){.pt-hud.pt-foc .pt-barra span{animation:none}.pt-cel{animation:none}}
+  `;
+
+  let cssNivells = false;
+  const estilNivells = () => { if (!cssNivells) { document.head.append(el('style', {text: CSS_NIVELLS})); cssNivells = true; } };
+
+  function triaNivell(o = {}) {
+    estilNivells();
+    if (!refs.nivells) {
+      refs.nivellsOpcions = el('div', {class: 'pt-opcions'});
+      refs.nivellsTitol = el('h2', {id: 'pt-nivells-titol'});
+      refs.nivells = el('dialog', {class: 'pt-dialog pt-nivells', 'aria-labelledby': 'pt-nivells-titol'},
+        el('div', {class: 'pt-cap'}, el('small', {text: opts.nomJoc || ''}), refs.nivellsTitol),
+        el('div', {class: 'pt-cos'}, refs.nivellsOpcions,
+          el('p', {class: 'pt-nota', text: 'El nivell no es pot canviar a mitja partida. Per canviar-lo, acaba la partida i torna a començar.'}),
+          el('div', {class: 'pt-botons'}, el('button', {type: 'button', text: 'Cancel·la', onclick: () => refs.nivells.close()}))));
+      document.body.append(refs.nivells);
+    }
+    const clau = 'puntuacions:nivell:' + opts.joc;
+    const darrer = o.nivell || llegeix(clau) || 'facil';
+    const cat = o.categoria && categories.find(c => c.id === o.categoria);
+    refs.nivellsTitol.textContent = 'Tria el nivell' + (cat ? ' · ' + cat.nom : '');
+    return new Promise(resol => {
+      let triat = null;
+      refs.nivellsOpcions.replaceChildren(...Object.entries(NIVELLS).map(([id, n]) => el('button', {
+        type: 'button', class: 'pt-nivell pt-' + id, 'aria-pressed': String(id === darrer),
+        onclick: () => { triat = id; guarda(clau, id); refs.nivells.close(); }
+      }, el('span', {class: 'pt-ic', text: n.icona, 'aria-hidden': 'true'}), el('strong', {text: n.nom}), el('span', {class: 'pt-d', text: n.desc}))));
+      refs.nivells.addEventListener('close', () => resol(triat), {once: true});
+      refs.nivells.showModal();
+      const actiu = refs.nivellsOpcions.querySelector('[aria-pressed="true"]');
+      if (actiu) actiu.focus();
+    });
+  }
+
+  function partida(o) {
+    if (!NIVELLS[o.nivell]) throw new Error('Puntuacions.partida: nivell desconegut «' + o.nivell + '».');
+    estilNivells();
+    const N = NIVELLS[o.nivell];
+    const p = {id: nouId(), categoria: o.categoria, nivell: o.nivell, punts: 0, vides: MAX_VIDES, escuts: 0, acabada: false, motiu: null, foc: 0, desada: false};
+    const hud = o.hud && $(o.hud);
+    const avisa = () => { pinta(); if (o.alCanviar) o.alCanviar(estat()); };
+    const estat = () => ({punts: p.punts, vides: p.vides, escuts: p.escuts, nivell: p.nivell, maxim: N.max, acabada: p.acabada, motiu: p.motiu});
+    function pinta() {
+      if (!hud) return;
+      const max = Number.isFinite(N.max) ? N.max : 100, foc = p.nivell === 'dificil' && p.punts >= 100;
+      hud.innerHTML = '';
+      const barra = el('span');
+      barra.style.width = Math.min(100, foc ? 100 : p.punts / max * 100) + '%';
+      const caixa = el('div', {class: 'pt-hud' + (foc ? ' pt-foc' : ''), role: 'group', 'aria-label': 'Estat de la partida'},
+        el('span', {class: 'pt-niv ' + p.nivell, text: N.icona + ' ' + N.nom}),
+        el('span', {class: 'pt-cors', role: 'img', 'aria-label': p.vides + (p.vides === 1 ? ' vida' : ' vides')}),
+        p.escuts ? el('span', {class: 'pt-escuts', title: p.escuts === 1 ? 'Un escut: el pròxim error no et treu cap vida' : 'Dos escuts', text: '🛡'.repeat(p.escuts)}) : '',
+        el('span', {class: 'pt-pts'}, el('span', {class: 'pt-num', text: String(p.punts)}), el('span', {class: 'pt-barra', 'aria-hidden': 'true'}, barra),
+          el('span', {class: 'pt-sostre', text: Number.isFinite(N.max) ? 'màxim ' + N.max : foc ? '🔥 sense límit' : 'fins a 100 i més'})));
+      const cors = caixa.querySelector('.pt-cors');
+      cors.append('♥'.repeat(p.vides), el('span', {class: 'pt-buit', text: '♡'.repeat(Math.max(0, MAX_VIDES - p.vides))}));
+      hud.append(caixa);
+    }
+    const ctl = {
+      get id() { return p.id; }, get punts() { return p.punts; }, get vides() { return p.vides; }, get escuts() { return p.escuts; },
+      get nivell() { return p.nivell; }, get maxim() { return N.max; }, get acabada() { return p.acabada; }, get motiu() { return p.motiu; },
+      estat,
+      encert(n) {
+        if (p.acabada) return {guanyats: 0, punts: p.punts, maxim: false, acabada: true};
+        const abans = p.punts;
+        p.punts = Math.min(N.max, p.punts + Math.max(0, Math.round(Number(n) || 0)));
+        const guanyats = p.punts - abans, maxim = Number.isFinite(N.max) && p.punts >= N.max;
+        p.desada = true;
+        api.desa(p.categoria, p.punts, p.id, p.nivell);
+        if (maxim) { p.acabada = true; p.motiu = 'maxim'; celebra(p.nivell, p.punts); }
+        else if (p.nivell === 'dificil' && Math.floor(p.punts / 100) > Math.floor(abans / 100)) celebra('dificil', p.punts);
+        avisa();
+        return {guanyats, punts: p.punts, maxim, acabada: p.acabada};
+      },
+      error() {
+        if (p.acabada) return {escut: false, vides: p.vides, acabada: true};
+        let escut = false;
+        if (p.escuts > 0) { p.escuts--; escut = true; }
+        else { p.vides = Math.max(0, p.vides - 1); if (!p.vides) { p.acabada = true; p.motiu = 'vides'; } }
+        avisa();
+        return {escut, vides: p.vides, acabada: p.acabada};
+      },
+      afegeixEscuts(n = 1) { p.escuts = Math.min(MAX_ESCUTS, p.escuts + n); avisa(); return p.escuts; },
+      afegeixVida() { if (p.vides < MAX_VIDES) p.vides++; avisa(); return p.vides; },
+      acaba() {
+        p.acabada = true; if (!p.motiu) p.motiu = 'usuari';
+        if (!p.desada) api.desa(p.categoria, p.punts, p.id, p.nivell);
+        p.desada = true;
+        avisa();
+        return envia();
+      },
+      pinta
+    };
+    pinta();
+    return ctl;
+  }
+
+  // Corona de llorer en SVG
+  function llorer() {
+    const fulles = [], cx = 110, cy = 100, R = 82;
+    for (const costat of [-1, 1]) for (let i = 0; i < 9; i++) {
+      const th = (250 - i * 17) * Math.PI / 180;
+      const x = cx + costat * R * Math.cos(th), y = cy - R * Math.sin(th);
+      let ang = Math.atan2(-Math.cos(th), -Math.sin(th)) * 180 / Math.PI;
+      if (costat > 0) ang = 180 - ang;
+      for (const obre of [-1, 1]) {
+        const rot = ang + obre * 28 * costat;
+        const dx = Math.cos(rot * Math.PI / 180) * 9, dy = Math.sin(rot * Math.PI / 180) * 9;
+        fulles.push(`<ellipse cx="${(x + dx * .5).toFixed(1)}" cy="${(y + dy * .5).toFixed(1)}" rx="13" ry="5.5" transform="rotate(${rot.toFixed(1)} ${(x + dx * .5).toFixed(1)} ${(y + dy * .5).toFixed(1)})" fill="${obre > 0 ? '#f4d27a' : '#e4b64e'}" stroke="#8d601c" stroke-width="1"/>`);
+      }
+    }
+    return `<svg class="pt-llorer" viewBox="0 0 220 200" aria-hidden="true"><path d="M${cx - R * Math.cos(250 * Math.PI / 180) * -1} ${cy + R * .94} Q110 205 ${cx + R * Math.cos(250 * Math.PI / 180) * -1} ${cy + R * .94}" stroke="#8d601c" stroke-width="2.5" fill="none"/>${fulles.join('')}</svg>`;
+  }
+
+  function celebra(tipus, punts) {
+    estilNivells();
+    const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const textos = {
+      facil: ['🎯 Màxim de Fàcil!', 'Has arribat als 90 punts, el màxim del nivell Fàcil. Per arribar a 100, juga a Mitjà.', 'D’acord'],
+      mitja: ['Has guanyat els llorers!', 'Has arribat als 100 punts en Mitjà. Si vols continuar sumant punts, has de passar a Difícil.', 'Genial!'],
+      dificil: [punts >= 200 ? '🔥 Imparable!' : '🔥 100 punts en Difícil!', punts >= 200 ? 'Continues sumant en Difícil. Per a la mitjana compta com a 100, però el teu rècord queda al full.' : 'Has arribat a 100 en el nivell més difícil. A partir d’ara, cada punt és foc: no hi ha límit!', 'Continua!']
+    }[tipus];
+    const capa = el('div', {class: 'pt-cel ' + tipus, role: 'dialog', 'aria-modal': 'true', 'aria-label': textos[0]});
+    const canvas = el('canvas');
+    const boto = el('button', {type: 'button', text: textos[2]});
+    const num = el('div', {class: 'pt-cel-num', text: String(punts)});
+    const caixa = el('div', {class: 'pt-cel-caixa'});
+    if (tipus === 'mitja') caixa.innerHTML = llorer();
+    caixa.append(num, el('h2', {text: textos[0]}), el('p', {text: textos[1]}), boto);
+    capa.append(canvas, caixa);
+    document.body.append(capa);
+    let viu = true;
+    const tanca = () => { viu = false; capa.remove(); };
+    boto.onclick = tanca;
+    capa.addEventListener('keydown', e => { if (e.key === 'Escape') tanca(); });
+    setTimeout(() => boto.focus(), 30);
+    if (quiet || tipus === 'facil') return;
+    const ctx = canvas.getContext('2d'), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = canvas.width = innerWidth * dpr, H = canvas.height = innerHeight * dpr;
+    const parts = [], foc = tipus === 'dificil';
+    const nou = () => foc
+      ? {x: Math.random() * W, y: H + Math.random() * 60 * dpr, vx: (Math.random() - .5) * 2 * dpr, vy: -(4 + Math.random() * 7) * dpr, r: (18 + Math.random() * 34) * dpr, vida: 1, c: Math.random()}
+      : {x: Math.random() * W, y: -20 * dpr, vx: (Math.random() - .5) * 3 * dpr, vy: (2 + Math.random() * 4) * dpr, r: (4 + Math.random() * 6) * dpr, a: Math.random() * 6, va: (Math.random() - .5) * .3, c: ['#65e3e0', '#ffd36e', '#ff6b81', '#8ab4ff', '#7ee08a', '#e4b64e'][Math.floor(Math.random() * 6)]};
+    for (let i = 0; i < (foc ? 220 : 160); i++) { const q = nou(); if (foc) { q.y = H - Math.random() * H * .8; q.vida = .4 + Math.random() * .6; } else q.y = -Math.random() * H; parts.push(q); }
+    const t0 = performance.now();
+    (function pas(t) {
+      if (!viu) return;
+      ctx.clearRect(0, 0, W, H);
+      const continua = t - t0 < 5000;
+      if (foc) { ctx.globalCompositeOperation = 'lighter'; }
+      for (const q of parts) {
+        q.x += q.vx; q.y += q.vy;
+        if (foc) {
+          q.vida -= .009; q.r *= .99;
+          if (q.vida <= 0 || q.y < -40) { if (continua) Object.assign(q, nou()); else continue; }
+          const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, q.r);
+          g.addColorStop(0, `rgba(255,${235 - q.c * 70 | 0},150,${Math.min(1, q.vida * 1.2)})`); g.addColorStop(.45, `rgba(255,${130 - q.c * 70 | 0},20,${q.vida * .85})`); g.addColorStop(1, 'rgba(255,40,0,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, q.r, 0, Math.PI * 2); ctx.fill();
+        } else {
+          q.a += q.va; q.vy += .03 * dpr;
+          if (q.y > H + 20 && continua) Object.assign(q, nou());
+          ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.a); ctx.fillStyle = q.c; ctx.fillRect(-q.r, -q.r / 2, q.r * 2, q.r); ctx.restore();
+        }
+      }
+      if (continua || parts.some(q => foc ? q.vida > 0 && q.y > -40 : q.y < H + 20)) requestAnimationFrame(pas);
+    })(t0);
+  }
+
   /* ---------------- API pública ---------------- */
 
   const api = {
@@ -579,7 +839,7 @@
 
     /** {correu, nom, cognoms, convidat} o null si encara no ha entrat ningú. */
     jugador() {
-      return jugador ? {correu: jugador.correu, nom: jugador.nom, cognoms: jugador.cognoms, convidat: jugador.convidat} : null;
+      return jugador ? {correu: jugador.correu, nom: jugador.nom, cognoms: jugador.cognoms, convidat: jugador.convidat, prova: !!jugador.prova} : null;
     },
 
     /** Categories tal com són al full (el docent pot haver-ne canviat els noms). */
@@ -598,7 +858,7 @@
      * la partida amb el mateix identificador: al full es queda la puntuació més alta.
      * Retorna {record: true si és un rècord nou, nousAvatars: nombre d'avatars desbloquejats}.
      */
-    desa(categoria, punts, partida) {
+    desa(categoria, punts, partida, nivell) {
       if (!jugador) return {record: false, nousAvatars: 0};
       if (!categories.some(c => c.id === categoria)) {
         console.error('Puntuacions: la categoria «' + categoria + '» no existeix en aquest joc.');
@@ -608,9 +868,9 @@
       const abans = avatarPoints(records), anterior = records[categoria] || 0;
       if (punts > anterior) records[categoria] = punts;
       let nousAvatars = 0;
-      if (!jugador.convidat) {
+      if (!senseFull()) {
         const id = partida || nouId();
-        if (!cua[id] || cua[id].punts < punts) cua[id] = {categoria, punts};
+        if (!cua[id] || cua[id].punts < punts) cua[id] = nivell ? {categoria, punts, nivell} : {categoria, punts};
         if (!persisteixCua()) darrerError = 'No es pot guardar una còpia en aquest navegador. No tanquis la pàgina fins que tot estigui desat.';
         programa();
         const despres = avatarPoints(records);
@@ -629,7 +889,13 @@
     desaAra() { return envia(); },
 
     canviaJugador,
-    obrePerfil
+    obrePerfil,
+
+    /** Nivells comuns: Fàcil (màx. 90), Mitjà (màx. 100) i Difícil (sense màxim). */
+    nivells: Object.fromEntries(Object.entries(NIVELLS).map(([k, v]) => [k, {...v}])),
+    triaNivell,
+    partida,
+    celebra
   };
 
   window.Puntuacions = api;
