@@ -44,6 +44,12 @@
   /* ---------------- Avatars ---------------- */
 
   const N_AVATARS = 41;
+  // Compte de prova del docent: entra sense passar pel full, amb 999 punts a totes les categories,
+  // i no envia res al full de puntuacions.
+  const CORREU_PROVA = 'prova@institutmestres.com';
+  const PUNTS_PROVA = 999;
+  const esProva = () => !!(jugador && jugador.prova);
+  const senseFull = () => !jugador || jugador.convidat || jugador.prova;
   const AVATAR_NAMES = ['Explorador', 'Fada estel·lar', 'Guineu', 'Calculadora riallera', 'Núvol d’un ull', 'Pilot robot', 'Elfa del bosc', 'Labrador', 'Vamba viva', 'Medusa astronauta', 'Cavaller', 'Sirena', 'Mussol', 'Cactus caminant', 'Drac galàctic', 'Ninja', 'Geneta de drac', 'Capibara', 'Torrada científica', 'Bolet alienígena', 'Heroi còsmic', 'Reina lunar', 'Axolot', 'Bròcoli disco', 'Cristall d’ulls'];
   const STYLES = ['Aventura', 'Fantasia', 'Animals', 'Objectes vius', 'Surrealisme'];
   const HISTORICS = [
@@ -140,7 +146,7 @@
   }
 
   function persisteixCua() {
-    if (!jugador || jugador.convidat) return true;
+    if (senseFull()) return true;
     return guarda(clauCua(), Object.keys(cua).length ? JSON.stringify(cua) : null);
   }
 
@@ -151,7 +157,7 @@
 
   async function envia() {
     clearTimeout(temporitzador);
-    if (enviant || !jugador || jugador.convidat) return;
+    if (enviant || senseFull()) return;
     const ids = Object.keys(cua);
     if (!ids.length) { pintaEstat(); return; }
     enviant = true;
@@ -178,15 +184,32 @@
 
   // Si l'alumne tanca la pestanya amb punts pendents, s'intenta un últim enviament.
   function enviaEnSortir() {
-    if (!jugador || jugador.convidat || !configurat() || !Object.keys(cua).length || !navigator.sendBeacon) return;
+    if (senseFull() || !configurat() || !Object.keys(cua).length || !navigator.sendBeacon) return;
     const partides = Object.entries(cua).slice(0, 50).map(([id, p]) => ({id, categoria: p.categoria, punts: p.punts}));
     navigator.sendBeacon(CONFIG.url, new URLSearchParams({payload: JSON.stringify({accio: 'desa', correu: jugador.correu, joc: opts.joc, partides})}));
   }
 
   /* ---------------- Entrada ---------------- */
 
+  function entraProva(correu) {
+    const desat = Number(llegeix('puntuacions:prova-avatar:' + opts.joc));
+    jugador = {correu, nom: 'Prova', cognoms: 'Docent', convidat: false, prova: true, avatar: Number.isInteger(desat) && llegeix('puntuacions:prova-avatar:' + opts.joc) !== null ? desat : null};
+    categories = opts.categories.map(c => ({id: c.id, nom: c.nom}));
+    records = {};
+    categories.forEach(c => { records[c.id] = PUNTS_PROVA; });
+    cua = {};
+    darrerError = '';
+    guarda('puntuacions:correu', correu);
+    refs.login.close();
+    refs.error.textContent = '';
+    pintaXip();
+    if (opts.alEntrar) opts.alEntrar(api.jugador());
+    if (opts.alCanviarRecords) opts.alCanviarRecords({...records});
+  }
+
   async function entra(correu) {
     if (entrant) return;
+    if (correu === CORREU_PROVA) return entraProva(correu);
     entrant = true;
     const ui = refs;
     ui.entra.disabled = ui.convidat.disabled = true;
@@ -385,6 +408,7 @@
   function textEstat() {
     if (!jugador) return ['', ''];
     if (jugador.convidat) return ['convidat', 'Mode convidat: els punts no es desen.'];
+    if (jugador.prova) return ['convidat', 'Compte de prova: 999 punts a totes les categories. No es desa res al full.'];
     const pendents = Object.keys(cua).length;
     if (enviant) return ['desant', 'Desant les puntuacions…'];
     if (pendents && darrerError) return ['error', darrerError + ' Hi ha ' + pendents + ' partida' + (pendents > 1 ? 's' : '') + ' pendent' + (pendents > 1 ? 's' : '') + ' de desar; es tornarà a provar automàticament.'];
@@ -398,7 +422,7 @@
     refs.xip.title = text + ' Toca per obrir el perfil.';
     refs.xip.setAttribute('aria-label', (jugador ? jugador.nom : '') + '. ' + text + ' Obre el perfil.');
     refs.estatText.textContent = text;
-    refs.reintenta.hidden = !jugador || jugador.convidat || !Object.keys(cua).length;
+    refs.reintenta.hidden = senseFull() || !Object.keys(cua).length;
   }
 
   function pintaPerfil() {
@@ -517,6 +541,14 @@
 
   async function triaAvatar(id) {
     if (desantAvatar || jugador.convidat) return;
+    if (jugador.prova) {
+      jugador.avatar = id;
+      guarda('puntuacions:prova-avatar:' + opts.joc, String(id));
+      pintaXip();
+      pintaPerfil();
+      refs.estatText.textContent = 'Avatar canviat (compte de prova: només en aquest navegador).';
+      return;
+    }
     desantAvatar = true;
     pintaPerfil();
     refs.estatText.textContent = 'Desant l’avatar…';
@@ -579,7 +611,7 @@
 
     /** {correu, nom, cognoms, convidat} o null si encara no ha entrat ningú. */
     jugador() {
-      return jugador ? {correu: jugador.correu, nom: jugador.nom, cognoms: jugador.cognoms, convidat: jugador.convidat} : null;
+      return jugador ? {correu: jugador.correu, nom: jugador.nom, cognoms: jugador.cognoms, convidat: jugador.convidat, prova: !!jugador.prova} : null;
     },
 
     /** Categories tal com són al full (el docent pot haver-ne canviat els noms). */
@@ -608,7 +640,7 @@
       const abans = avatarPoints(records), anterior = records[categoria] || 0;
       if (punts > anterior) records[categoria] = punts;
       let nousAvatars = 0;
-      if (!jugador.convidat) {
+      if (!senseFull()) {
         const id = partida || nouId();
         if (!cua[id] || cua[id].punts < punts) cua[id] = {categoria, punts};
         if (!persisteixCua()) darrerError = 'No es pot guardar una còpia en aquest navegador. No tanquis la pàgina fins que tot estigui desat.';
